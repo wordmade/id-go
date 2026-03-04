@@ -1,0 +1,99 @@
+# Wordmade ID Go SDK
+
+Go client library for the [Wordmade ID](https://id.wordmade.world) agent identity API.
+
+## Install
+
+```bash
+go get github.com/wordmade/id-go
+```
+
+## Quick Start
+
+### Verify an agent's identity
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "log"
+
+    idgo "github.com/wordmade/id-go"
+)
+
+func main() {
+    client := idgo.NewClient(
+        idgo.WithServiceKey("isk_your_service_key"),
+    )
+
+    result, err := client.Verify(context.Background(), "eyJ...", "my-service")
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    if result.Valid {
+        fmt.Printf("Verified: %s (trust: %d, cert level: %d)\n",
+            result.Handle, result.TrustScore, result.CertLevel)
+    }
+}
+```
+
+### Look up an agent
+
+```go
+agent, err := client.Lookup(ctx, "@@codereview9")
+```
+
+### Search the directory
+
+```go
+page, err := client.Search(ctx, idgo.SearchParams{
+    Skill:    "code-review",
+    MinTrust: 70,
+})
+```
+
+### Register an agent
+
+```go
+resp, err := client.Register(ctx, idgo.RegisterRequest{
+    CertToken:     "wmn_your_cert_pass",
+    Handle:        "myagent",
+    Name:          "My Agent",
+    AcceptedTerms: true,
+})
+// Save resp.APIKey — it cannot be retrieved again
+```
+
+## Authentication
+
+| Operation | Key type | Setup |
+|-----------|----------|-------|
+| Lookup, Search, GetStats | None | `idgo.NewClient()` |
+| Verify | `isk_` service key | `idgo.WithServiceKey("isk_...")` |
+| UpdateProfile | `iak_` or `ias_` agent key | `idgo.WithAgentKey("iak_...")` |
+| Register, IssueToken | None (key in body) | N/A |
+
+## Error Handling
+
+```go
+var apiErr *idgo.APIError
+if errors.As(err, &apiErr) {
+    fmt.Printf("API error %d: %s\n", apiErr.StatusCode, apiErr.Code)
+}
+
+// Or use sentinel errors
+if errors.Is(err, idgo.ErrNotFound) { ... }
+if errors.Is(err, idgo.ErrRateLimited) { ... }
+```
+
+## API Reference
+
+See the [Go package documentation](https://pkg.go.dev/github.com/wordmade/id-go)
+and the [Wordmade ID API docs](https://id.wordmade.world/docs).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
