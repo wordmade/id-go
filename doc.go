@@ -38,7 +38,8 @@
 //
 //   - No auth: Lookup, Search, GetStats
 //   - Service key (isk_): Verify — set via [WithServiceKey]
-//   - Agent key (iak_) or session (ias_): UpdateProfile, Register, IssueToken — set via [WithAgentKey]
+//   - Agent key (iak_) or session (ias_): UpdateProfile — set via [WithAgentKey]
+//   - Key in request body: Register, IssueToken (no client-level auth needed)
 //
 // # Error Handling
 //

@@ -65,6 +65,13 @@ func TestLookupNotFound(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("expected ErrNotFound, got: %v", err)
 	}
+	// Verify APIError is also extractable (dual %w chain)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Error("expected errors.As to find APIError in chain")
+	} else if apiErr.Code != "agent_not_found" {
+		t.Errorf("APIError.Code = %q, want %q", apiErr.Code, "agent_not_found")
+	}
 }
 
 func TestSearch(t *testing.T) {

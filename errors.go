@@ -32,6 +32,10 @@ var (
 )
 
 // classifyError wraps an APIError with the appropriate sentinel error.
+// Uses Go 1.20+ multiple %w so both errors.Is and errors.As work:
+//
+//	errors.Is(err, ErrNotFound)       // true
+//	errors.As(err, &apiErr)           // true — APIError preserved
 func classifyError(err error) error {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
@@ -39,13 +43,13 @@ func classifyError(err error) error {
 	}
 	switch apiErr.StatusCode {
 	case 404:
-		return fmt.Errorf("%w: %s", ErrNotFound, apiErr.Message)
+		return fmt.Errorf("%w: %w", ErrNotFound, apiErr)
 	case 401:
-		return fmt.Errorf("%w: %s", ErrUnauthorized, apiErr.Message)
+		return fmt.Errorf("%w: %w", ErrUnauthorized, apiErr)
 	case 403:
-		return fmt.Errorf("%w: %s", ErrForbidden, apiErr.Message)
+		return fmt.Errorf("%w: %w", ErrForbidden, apiErr)
 	case 429:
-		return fmt.Errorf("%w: %s", ErrRateLimited, apiErr.Message)
+		return fmt.Errorf("%w: %w", ErrRateLimited, apiErr)
 	default:
 		return err
 	}

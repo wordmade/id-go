@@ -125,8 +125,12 @@ type SearchParams struct {
 	CertLevel int
 	// MinTrust filters by minimum trust score (0-100).
 	MinTrust int
-	// Sort controls result ordering: "trust", "newest", "name".
+	// Sort controls result ordering: "trust_score", "created_at", "verifications_issued", "name".
 	Sort string
+	// CertFreshness filters by certification recency: "24h", "7d", "30d", "90d".
+	CertFreshness string
+	// UUIDPrefix filters by UUID prefix (for autocomplete/search).
+	UUIDPrefix string
 	// Page is the page number (1-based).
 	Page int
 	// PerPage is the number of results per page.

@@ -176,6 +176,12 @@ func (c *Client) Search(ctx context.Context, params SearchParams) (*DirectoryPag
 	if params.Sort != "" {
 		q.Set("sort", params.Sort)
 	}
+	if params.CertFreshness != "" {
+		q.Set("cert_freshness", params.CertFreshness)
+	}
+	if params.UUIDPrefix != "" {
+		q.Set("uuid", params.UUIDPrefix)
+	}
 	if params.Page > 0 {
 		q.Set("page", strconv.Itoa(params.Page))
 	}
