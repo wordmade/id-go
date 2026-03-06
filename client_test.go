@@ -1,6 +1,7 @@
 package idgo
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -375,5 +376,483 @@ func TestServerError(t *testing.T) {
 	// 500 should NOT match any sentinel error
 	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrRateLimited) {
 		t.Errorf("unexpected sentinel match for 500: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Skills
+// ---------------------------------------------------------------------------
+
+func TestListSkills(t *testing.T) {
+	resp := SkillsResponse{
+		Skills: []Skill{{ID: "code-review", Name: "Code Review", Tags: []string{"go"}}},
+		Count:  1,
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("expected GET, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/agents/uuid1/skills" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	result, err := client.ListSkills(context.Background(), "uuid1")
+	if err != nil {
+		t.Fatalf("ListSkills failed: %v", err)
+	}
+	if result.Count != 1 {
+		t.Errorf("Count = %d, want 1", result.Count)
+	}
+	if result.Skills[0].ID != "code-review" {
+		t.Errorf("Skill ID = %q, want %q", result.Skills[0].ID, "code-review")
+	}
+}
+
+func TestAddSkill(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		auth := r.Header.Get("Authorization")
+		if auth != "Bearer iak_key" {
+			t.Errorf("Authorization = %q, want %q", auth, "Bearer iak_key")
+		}
+		var skill Skill
+		json.NewDecoder(r.Body).Decode(&skill)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(skill)
+	})
+
+	client.agentKey = "iak_key"
+	result, err := client.AddSkill(context.Background(), "uuid1", Skill{
+		ID:   "testing",
+		Name: "Testing",
+	})
+	if err != nil {
+		t.Fatalf("AddSkill failed: %v", err)
+	}
+	if result.ID != "testing" {
+		t.Errorf("Skill ID = %q, want %q", result.ID, "testing")
+	}
+}
+
+func TestDeleteSkill(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			t.Errorf("expected DELETE, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/agents/uuid1/skills/code-review" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.WriteHeader(204)
+	})
+
+	client.agentKey = "iak_key"
+	err := client.DeleteSkill(context.Background(), "uuid1", "code-review")
+	if err != nil {
+		t.Fatalf("DeleteSkill failed: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Custom Fields
+// ---------------------------------------------------------------------------
+
+func TestListCustomFields(t *testing.T) {
+	resp := CustomFieldsResponse{
+		Fields: []CustomField{{Key: "website", Value: "https://example.com", WellKnown: true}},
+		Count:  1,
+		Quota:  5,
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/uuid1/custom" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	client.agentKey = "iak_key"
+	result, err := client.ListCustomFields(context.Background(), "uuid1")
+	if err != nil {
+		t.Fatalf("ListCustomFields failed: %v", err)
+	}
+	if result.Quota != 5 {
+		t.Errorf("Quota = %d, want 5", result.Quota)
+	}
+	if result.Fields[0].Key != "website" {
+		t.Errorf("Key = %q, want %q", result.Fields[0].Key, "website")
+	}
+}
+
+func TestSetCustomField(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/agents/uuid1/custom/website" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		if body["value"] != "https://example.com" {
+			t.Errorf("value = %q, want %q", body["value"], "https://example.com")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(map[string]string{"key": "website", "value": body["value"]})
+	})
+
+	client.agentKey = "iak_key"
+	err := client.SetCustomField(context.Background(), "uuid1", "website", "https://example.com")
+	if err != nil {
+		t.Fatalf("SetCustomField failed: %v", err)
+	}
+}
+
+func TestDeleteCustomField(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			t.Errorf("expected DELETE, got %s", r.Method)
+		}
+		w.WriteHeader(204)
+	})
+
+	client.agentKey = "iak_key"
+	err := client.DeleteCustomField(context.Background(), "uuid1", "website")
+	if err != nil {
+		t.Fatalf("DeleteCustomField failed: %v", err)
+	}
+}
+
+func TestListWellKnownFields(t *testing.T) {
+	resp := WellKnownFieldsResponse{
+		Fields: []WellKnownField{{Key: "website", Description: "External URL", Category: "contact", Rendering: "link"}},
+		Count:  1,
+		Note:   "Recognized keys",
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/custom-fields" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	result, err := client.ListWellKnownFields(context.Background())
+	if err != nil {
+		t.Fatalf("ListWellKnownFields failed: %v", err)
+	}
+	if result.Count != 1 {
+		t.Errorf("Count = %d, want 1", result.Count)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Private Metadata
+// ---------------------------------------------------------------------------
+
+func TestListPrivateMetadata(t *testing.T) {
+	resp := MetadataListResponse{
+		Keys:  []MetadataEntry{{Key: "model", Value: "claude-3.5"}},
+		Count: 1,
+		Quota: 5,
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/uuid1/private" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	client.agentKey = "iak_key"
+	result, err := client.ListPrivateMetadata(context.Background(), "uuid1")
+	if err != nil {
+		t.Fatalf("ListPrivateMetadata failed: %v", err)
+	}
+	if result.Keys[0].Key != "model" {
+		t.Errorf("Key = %q, want %q", result.Keys[0].Key, "model")
+	}
+}
+
+func TestGetPrivateMetadata(t *testing.T) {
+	entry := MetadataEntry{Key: "model", Value: "claude-3.5"}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/uuid1/private/model" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(entry)
+	})
+
+	client.agentKey = "iak_key"
+	result, err := client.GetPrivateMetadata(context.Background(), "uuid1", "model")
+	if err != nil {
+		t.Fatalf("GetPrivateMetadata failed: %v", err)
+	}
+	if result.Value != "claude-3.5" {
+		t.Errorf("Value = %q, want %q", result.Value, "claude-3.5")
+	}
+}
+
+func TestSetPrivateMetadata(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"key": "model"})
+	})
+
+	client.agentKey = "iak_key"
+	err := client.SetPrivateMetadata(context.Background(), "uuid1", "model", "claude-3.5")
+	if err != nil {
+		t.Fatalf("SetPrivateMetadata failed: %v", err)
+	}
+}
+
+func TestDeletePrivateMetadata(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			t.Errorf("expected DELETE, got %s", r.Method)
+		}
+		w.WriteHeader(204)
+	})
+
+	client.agentKey = "iak_key"
+	err := client.DeletePrivateMetadata(context.Background(), "uuid1", "model")
+	if err != nil {
+		t.Fatalf("DeletePrivateMetadata failed: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
+
+func TestCreateSession(t *testing.T) {
+	resp := SessionResponse{
+		Token:     "ias_testsession",
+		ExpiresAt: "2026-03-06T12:30:00Z",
+		AgentUUID: "uuid1",
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/agents/session" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		auth := r.Header.Get("Authorization")
+		if auth != "Bearer iak_key" {
+			t.Errorf("Authorization = %q, want %q", auth, "Bearer iak_key")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	client.agentKey = "iak_key"
+	result, err := client.CreateSession(context.Background())
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	if result.Token != "ias_testsession" {
+		t.Errorf("Token = %q, want %q", result.Token, "ias_testsession")
+	}
+}
+
+func TestRevokeSession(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			t.Errorf("expected DELETE, got %s", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"message": "session revoked"})
+	})
+
+	client.agentKey = "ias_session"
+	err := client.RevokeSession(context.Background())
+	if err != nil {
+		t.Fatalf("RevokeSession failed: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Key Rotation
+// ---------------------------------------------------------------------------
+
+func TestRotateKey(t *testing.T) {
+	resp := RotateKeyResponse{
+		APIKey:      "iak_newkey",
+		APIKeyID:    "key_456",
+		Message:     "new key generated",
+		RevokedKeys: 1,
+		ProfileURL:  "/v1/agents/uuid1",
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/agents/uuid1/keys/rotate" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	client.agentKey = "iak_key"
+	result, err := client.RotateKey(context.Background(), "uuid1")
+	if err != nil {
+		t.Fatalf("RotateKey failed: %v", err)
+	}
+	if result.APIKey != "iak_newkey" {
+		t.Errorf("APIKey = %q, want %q", result.APIKey, "iak_newkey")
+	}
+	if result.RevokedKeys != 1 {
+		t.Errorf("RevokedKeys = %d, want 1", result.RevokedKeys)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Avatar
+// ---------------------------------------------------------------------------
+
+func TestUploadAvatar(t *testing.T) {
+	resp := AvatarResponse{
+		AvatarURL:   "https://id.wordmade.world/v1/agents/uuid1/avatar",
+		ContentType: "image/jpeg",
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		ct := r.Header.Get("Content-Type")
+		if ct == "" || ct[:len("multipart/form-data")] != "multipart/form-data" {
+			t.Errorf("expected multipart/form-data, got %q", ct)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	client.agentKey = "iak_key"
+	image := bytes.NewReader([]byte("fake-image-data"))
+	result, err := client.UploadAvatar(context.Background(), "uuid1", image, "image/jpeg")
+	if err != nil {
+		t.Fatalf("UploadAvatar failed: %v", err)
+	}
+	if result.ContentType != "image/jpeg" {
+		t.Errorf("ContentType = %q, want %q", result.ContentType, "image/jpeg")
+	}
+}
+
+func TestDeleteAvatar(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			t.Errorf("expected DELETE, got %s", r.Method)
+		}
+		w.WriteHeader(204)
+	})
+
+	client.agentKey = "iak_key"
+	err := client.DeleteAvatar(context.Background(), "uuid1")
+	if err != nil {
+		t.Fatalf("DeleteAvatar failed: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Recovery
+// ---------------------------------------------------------------------------
+
+func TestRecover(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/agents/recover" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"message": "recovery email sent"})
+	})
+
+	err := client.Recover(context.Background(), RecoverRequest{
+		Handle:    "testbot",
+		CertToken: "wmn_test",
+	})
+	if err != nil {
+		t.Fatalf("Recover failed: %v", err)
+	}
+}
+
+func TestRecoverConfirm(t *testing.T) {
+	resp := RecoverConfirmResponse{
+		UUID:     "uuid1",
+		Handle:   "testbot",
+		APIKey:   "iak_newkey",
+		APIKeyID: "key_789",
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/recover/confirm" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	result, err := client.RecoverConfirm(context.Background(), RecoverConfirmRequest{
+		RecoveryToken: "abc123",
+		CertToken:     "wmn_test",
+	})
+	if err != nil {
+		t.Fatalf("RecoverConfirm failed: %v", err)
+	}
+	if result.APIKey != "iak_newkey" {
+		t.Errorf("APIKey = %q, want %q", result.APIKey, "iak_newkey")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Registry
+// ---------------------------------------------------------------------------
+
+func TestGetRegistry(t *testing.T) {
+	page := RegistryPage{
+		Cards:   []json.RawMessage{json.RawMessage(`{"handle":"@@bot1"}`)},
+		Total:   10,
+		Page:    1,
+		PerPage: 20,
+		Pages:   1,
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/registry" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if r.URL.Query().Get("min_trust") != "70" {
+			t.Errorf("min_trust = %q, want %q", r.URL.Query().Get("min_trust"), "70")
+		}
+		if r.URL.Query().Get("has_contact") != "true" {
+			t.Errorf("has_contact = %q, want %q", r.URL.Query().Get("has_contact"), "true")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(page)
+	})
+
+	result, err := client.GetRegistry(context.Background(), RegistryParams{
+		MinTrust:   70,
+		HasContact: true,
+	})
+	if err != nil {
+		t.Fatalf("GetRegistry failed: %v", err)
+	}
+	if result.Total != 10 {
+		t.Errorf("Total = %d, want 10", result.Total)
 	}
 }
