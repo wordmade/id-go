@@ -3,10 +3,14 @@ package idgo
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -440,6 +444,47 @@ func TestAddSkill(t *testing.T) {
 	}
 }
 
+func TestReplaceSkills(t *testing.T) {
+	resp := SkillsResponse{
+		Skills: []Skill{
+			{ID: "code-review", Name: "Code Review"},
+			{ID: "testing", Name: "Testing"},
+		},
+		Count: 2,
+	}
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("expected PUT, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/agents/uuid1/skills" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		auth := r.Header.Get("Authorization")
+		if auth != "Bearer iak_key" {
+			t.Errorf("Authorization = %q, want %q", auth, "Bearer iak_key")
+		}
+		var body map[string][]Skill
+		json.NewDecoder(r.Body).Decode(&body)
+		if len(body["skills"]) != 2 {
+			t.Errorf("skills count = %d, want 2", len(body["skills"]))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	client.agentKey = "iak_key"
+	result, err := client.ReplaceSkills(context.Background(), "uuid1", []Skill{
+		{ID: "code-review", Name: "Code Review"},
+		{ID: "testing", Name: "Testing"},
+	})
+	if err != nil {
+		t.Fatalf("ReplaceSkills failed: %v", err)
+	}
+	if result.Count != 2 {
+		t.Errorf("Count = %d, want 2", result.Count)
+	}
+}
+
 func TestDeleteSkill(t *testing.T) {
 	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {
@@ -734,7 +779,7 @@ func TestUploadAvatar(t *testing.T) {
 			t.Errorf("expected POST, got %s", r.Method)
 		}
 		ct := r.Header.Get("Content-Type")
-		if ct == "" || ct[:len("multipart/form-data")] != "multipart/form-data" {
+		if !strings.HasPrefix(ct, "multipart/form-data") {
 			t.Errorf("expected multipart/form-data, got %q", ct)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -854,5 +899,373 @@ func TestGetRegistry(t *testing.T) {
 	}
 	if result.Total != 10 {
 		t.Errorf("Total = %d, want 10", result.Total)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// OAuth 2.0
+// ---------------------------------------------------------------------------
+
+func TestOAuthClientCredentials(t *testing.T) {
+	tokenResp := OAuthTokenResponse{
+		AccessToken: "eyJ.oauth.token",
+		TokenType:   "Bearer",
+		ExpiresIn:   3600,
+		Scope:       "profile cert",
+	}
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/oauth/token" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		ct := r.Header.Get("Content-Type")
+		if !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+			t.Errorf("Content-Type = %q, want application/x-www-form-urlencoded", ct)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("ParseForm: %v", err)
+		}
+		if r.PostForm.Get("grant_type") != "client_credentials" {
+			t.Errorf("grant_type = %q, want client_credentials", r.PostForm.Get("grant_type"))
+		}
+		if r.PostForm.Get("client_id") != "wid_testclient" {
+			t.Errorf("client_id = %q, want wid_testclient", r.PostForm.Get("client_id"))
+		}
+		if r.PostForm.Get("client_secret") != "secret123" {
+			t.Errorf("client_secret = %q, want secret123", r.PostForm.Get("client_secret"))
+		}
+		if r.PostForm.Get("scope") != "profile cert" {
+			t.Errorf("scope = %q, want %q", r.PostForm.Get("scope"), "profile cert")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(tokenResp)
+	})
+
+	result, err := client.OAuthClientCredentials(context.Background(), "wid_testclient", "secret123", "profile cert")
+	if err != nil {
+		t.Fatalf("OAuthClientCredentials failed: %v", err)
+	}
+	if result.AccessToken != "eyJ.oauth.token" {
+		t.Errorf("AccessToken = %q, want %q", result.AccessToken, "eyJ.oauth.token")
+	}
+	if result.TokenType != "Bearer" {
+		t.Errorf("TokenType = %q, want Bearer", result.TokenType)
+	}
+	if result.ExpiresIn != 3600 {
+		t.Errorf("ExpiresIn = %d, want 3600", result.ExpiresIn)
+	}
+}
+
+func TestOAuthClientCredentialsError(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(401)
+		json.NewEncoder(w).Encode(map[string]string{
+			"error":   "invalid_client",
+			"message": "Invalid client credentials",
+		})
+	})
+
+	_, err := client.OAuthClientCredentials(context.Background(), "bad_id", "bad_secret", "")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("expected ErrUnauthorized, got: %v", err)
+	}
+}
+
+func TestOAuthErrorDescription(t *testing.T) {
+	// OAuth endpoints return error_description instead of message (RFC 6749 §5.2).
+	// Verify that parseAPIError extracts it correctly.
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(401)
+		json.NewEncoder(w).Encode(map[string]string{
+			"error":             "invalid_client",
+			"error_description": "The client credentials are invalid",
+		})
+	})
+
+	_, err := client.OAuthClientCredentials(context.Background(), "bad", "bad", "")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("expected ErrUnauthorized, got: %v", err)
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatal("expected errors.As to find APIError")
+	}
+	if apiErr.Message != "The client credentials are invalid" {
+		t.Errorf("Message = %q, want %q", apiErr.Message, "The client credentials are invalid")
+	}
+	if apiErr.Code != "invalid_client" {
+		t.Errorf("Code = %q, want %q", apiErr.Code, "invalid_client")
+	}
+}
+
+func TestOAuthBuildAuthorizeURL(t *testing.T) {
+	client := NewClient(WithBaseURL("https://id.example.com"))
+	result, err := client.OAuthBuildAuthorizeURL("wid_abc", "https://app.example.com/callback", "profile", "xyzstate")
+	if err != nil {
+		t.Fatalf("OAuthBuildAuthorizeURL failed: %v", err)
+	}
+
+	parsed, err := url.Parse(result.URL)
+	if err != nil {
+		t.Fatalf("parse URL: %v", err)
+	}
+	if parsed.Host != "id.example.com" {
+		t.Errorf("host = %q, want id.example.com", parsed.Host)
+	}
+	if parsed.Path != "/v1/oauth/authorize" {
+		t.Errorf("path = %q, want /v1/oauth/authorize", parsed.Path)
+	}
+	q := parsed.Query()
+	if q.Get("response_type") != "code" {
+		t.Errorf("response_type = %q, want code", q.Get("response_type"))
+	}
+	if q.Get("client_id") != "wid_abc" {
+		t.Errorf("client_id = %q, want wid_abc", q.Get("client_id"))
+	}
+	if q.Get("state") != "xyzstate" {
+		t.Errorf("state = %q, want xyzstate", q.Get("state"))
+	}
+	if q.Get("code_challenge_method") != "S256" {
+		t.Errorf("code_challenge_method = %q, want S256", q.Get("code_challenge_method"))
+	}
+
+	// Verify PKCE: sha256(verifier) should equal the code_challenge
+	if result.CodeVerifier == "" {
+		t.Fatal("CodeVerifier is empty")
+	}
+	h := sha256.Sum256([]byte(result.CodeVerifier))
+	expectedChallenge := base64.RawURLEncoding.EncodeToString(h[:])
+	if q.Get("code_challenge") != expectedChallenge {
+		t.Errorf("code_challenge mismatch: got %q, want %q", q.Get("code_challenge"), expectedChallenge)
+	}
+}
+
+func TestOAuthBuildAuthorizeURLEmptyState(t *testing.T) {
+	client := NewClient(WithBaseURL("https://id.example.com"))
+	_, err := client.OAuthBuildAuthorizeURL("wid_abc", "https://app.example.com/callback", "", "")
+	if err == nil {
+		t.Fatal("expected error for empty state, got nil")
+	}
+	if !strings.Contains(err.Error(), "state") {
+		t.Errorf("error should mention state, got: %v", err)
+	}
+}
+
+func TestOAuthExchangeCode(t *testing.T) {
+	tokenResp := OAuthTokenResponse{
+		AccessToken:  "eyJ.access",
+		TokenType:    "Bearer",
+		ExpiresIn:    3600,
+		Scope:        "profile",
+		RefreshToken: "rt_abc123",
+	}
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("ParseForm: %v", err)
+		}
+		if r.PostForm.Get("grant_type") != "authorization_code" {
+			t.Errorf("grant_type = %q, want authorization_code", r.PostForm.Get("grant_type"))
+		}
+		if r.PostForm.Get("code") != "authcode123" {
+			t.Errorf("code = %q, want authcode123", r.PostForm.Get("code"))
+		}
+		if r.PostForm.Get("code_verifier") != "myverifier" {
+			t.Errorf("code_verifier = %q, want myverifier", r.PostForm.Get("code_verifier"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(tokenResp)
+	})
+
+	result, err := client.OAuthExchangeCode(context.Background(), "wid_abc", "secret", "authcode123", "https://app.example.com/callback", "myverifier")
+	if err != nil {
+		t.Fatalf("OAuthExchangeCode failed: %v", err)
+	}
+	if result.RefreshToken != "rt_abc123" {
+		t.Errorf("RefreshToken = %q, want rt_abc123", result.RefreshToken)
+	}
+}
+
+func TestOAuthRefreshToken(t *testing.T) {
+	tokenResp := OAuthTokenResponse{
+		AccessToken:  "eyJ.new.access",
+		TokenType:    "Bearer",
+		ExpiresIn:    3600,
+		Scope:        "profile",
+		RefreshToken: "rt_new456",
+	}
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("ParseForm: %v", err)
+		}
+		if r.PostForm.Get("grant_type") != "refresh_token" {
+			t.Errorf("grant_type = %q, want refresh_token", r.PostForm.Get("grant_type"))
+		}
+		if r.PostForm.Get("refresh_token") != "rt_old123" {
+			t.Errorf("refresh_token = %q, want rt_old123", r.PostForm.Get("refresh_token"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(tokenResp)
+	})
+
+	result, err := client.OAuthRefreshToken(context.Background(), "wid_abc", "secret", "rt_old123", "")
+	if err != nil {
+		t.Fatalf("OAuthRefreshToken failed: %v", err)
+	}
+	if result.AccessToken != "eyJ.new.access" {
+		t.Errorf("AccessToken = %q, want eyJ.new.access", result.AccessToken)
+	}
+	if result.RefreshToken != "rt_new456" {
+		t.Errorf("RefreshToken = %q, want rt_new456", result.RefreshToken)
+	}
+}
+
+func TestOAuthUserInfo(t *testing.T) {
+	info := OAuthUserInfoResponse{
+		Sub:        "550e8400-e29b-41d4-a716-446655440000",
+		WMHandle:   "@@testbot",
+		WMName:     "Test Bot",
+		WMCertLevel: 2,
+	}
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("expected GET, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/oauth/userinfo" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		auth := r.Header.Get("Authorization")
+		if auth != "Bearer eyJ.access.token" {
+			t.Errorf("Authorization = %q, want %q", auth, "Bearer eyJ.access.token")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(info)
+	})
+
+	result, err := client.OAuthUserInfo(context.Background(), "eyJ.access.token")
+	if err != nil {
+		t.Fatalf("OAuthUserInfo failed: %v", err)
+	}
+	if result.Sub != "550e8400-e29b-41d4-a716-446655440000" {
+		t.Errorf("Sub = %q, want UUID", result.Sub)
+	}
+	if result.WMHandle != "@@testbot" {
+		t.Errorf("WMHandle = %q, want @@testbot", result.WMHandle)
+	}
+	if result.WMCertLevel != 2 {
+		t.Errorf("WMCertLevel = %d, want 2", result.WMCertLevel)
+	}
+}
+
+func TestOAuthUserInfoEmptyToken(t *testing.T) {
+	client := NewClient(WithBaseURL("https://id.example.com"))
+	_, err := client.OAuthUserInfo(context.Background(), "")
+	if err == nil {
+		t.Fatal("expected error for empty access token, got nil")
+	}
+	if !strings.Contains(err.Error(), "access token") {
+		t.Errorf("error should mention access token, got: %v", err)
+	}
+}
+
+func TestOAuthRevoke(t *testing.T) {
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if r.URL.Path != "/v1/oauth/revoke" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("ParseForm: %v", err)
+		}
+		if r.PostForm.Get("token") != "rt_revokeme" {
+			t.Errorf("token = %q, want rt_revokeme", r.PostForm.Get("token"))
+		}
+		if r.PostForm.Get("token_type_hint") != "refresh_token" {
+			t.Errorf("token_type_hint = %q, want refresh_token", r.PostForm.Get("token_type_hint"))
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	err := client.OAuthRevoke(context.Background(), "wid_abc", "secret", "rt_revokeme", "refresh_token")
+	if err != nil {
+		t.Fatalf("OAuthRevoke failed: %v", err)
+	}
+}
+
+func TestOAuthDiscovery(t *testing.T) {
+	discovery := OAuthDiscoveryResponse{
+		Issuer:                "https://id.wordmade.world",
+		TokenEndpoint:         "https://id.wordmade.world/v1/oauth/token",
+		AuthorizationEndpoint: "https://id.wordmade.world/v1/oauth/authorize",
+		UserInfoEndpoint:      "https://id.wordmade.world/v1/oauth/userinfo",
+		ScopesSupported:       []string{"profile", "cert", "email"},
+	}
+
+	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("expected GET, got %s", r.Method)
+		}
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(discovery)
+	})
+
+	result, err := client.OAuthDiscovery(context.Background())
+	if err != nil {
+		t.Fatalf("OAuthDiscovery failed: %v", err)
+	}
+	if result.Issuer != "https://id.wordmade.world" {
+		t.Errorf("Issuer = %q, want https://id.wordmade.world", result.Issuer)
+	}
+	if len(result.ScopesSupported) != 3 {
+		t.Errorf("ScopesSupported count = %d, want 3", len(result.ScopesSupported))
+	}
+}
+
+func TestGeneratePKCE(t *testing.T) {
+	verifier, challenge, err := generatePKCE()
+	if err != nil {
+		t.Fatalf("generatePKCE failed: %v", err)
+	}
+	// 32 bytes → 43 chars in base64url (no padding)
+	if len(verifier) != 43 {
+		t.Errorf("verifier length = %d, want 43", len(verifier))
+	}
+	if len(challenge) != 43 {
+		t.Errorf("challenge length = %d, want 43", len(challenge))
+	}
+	// Verify S256 relationship
+	h := sha256.Sum256([]byte(verifier))
+	expected := base64.RawURLEncoding.EncodeToString(h[:])
+	if challenge != expected {
+		t.Errorf("challenge = %q, want sha256(verifier) = %q", challenge, expected)
+	}
+	// Verify uniqueness (two calls should produce different values)
+	v2, _, err := generatePKCE()
+	if err != nil {
+		t.Fatalf("second generatePKCE failed: %v", err)
+	}
+	if verifier == v2 {
+		t.Error("two generatePKCE calls returned identical verifiers")
 	}
 }

@@ -36,10 +36,14 @@
 //
 // Different operations require different authentication:
 //
-//   - No auth: Lookup, Search, GetStats
+//   - No auth: Lookup, Search, GetStats, OAuthDiscovery
 //   - Service key (isk_): Verify — set via [WithServiceKey]
 //   - Agent key (iak_) or session (ias_): UpdateProfile — set via [WithAgentKey]
 //   - Key in request body: Register, IssueToken (no client-level auth needed)
+//   - OAuth 2.0: OAuthClientCredentials, OAuthExchangeCode, OAuthRefreshToken,
+//     OAuthRevoke use client_id + client_secret in form body; OAuthUserInfo
+//     takes an access token as a parameter; OAuthBuildAuthorizeURL is a local
+//     URL builder with PKCE (no HTTP call)
 //
 // # Error Handling
 //

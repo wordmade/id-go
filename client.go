@@ -3,6 +3,9 @@ package idgo
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -51,9 +55,15 @@ func WithAgentKey(key string) Option {
 	return func(c *Client) { c.agentKey = key }
 }
 
-// WithTimeout sets the HTTP request timeout.
+// WithTimeout sets the HTTP request timeout. Safe to call regardless of
+// option ordering — a default http.Client is created if none exists yet.
 func WithTimeout(d time.Duration) Option {
-	return func(c *Client) { c.httpClient.Timeout = d }
+	return func(c *Client) {
+		if c.httpClient == nil {
+			c.httpClient = &http.Client{}
+		}
+		c.httpClient.Timeout = d
+	}
 }
 
 // NewClient creates a new Wordmade ID API client.
@@ -106,18 +116,13 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body interface
 	}
 
 	if resp.StatusCode >= 400 {
-		apiErr := &APIError{StatusCode: resp.StatusCode}
-		if json.Unmarshal(respBody, apiErr) != nil {
-			apiErr.Code = "unknown"
-			apiErr.Message = string(respBody)
-		}
-		return nil, classifyError(apiErr)
+		return nil, classifyError(parseAPIError(respBody, resp.StatusCode))
 	}
 
 	return respBody, nil
 }
 
-// authHeaders returns the appropriate Authorization header for the operation.
+// serviceAuthHeaders returns the Authorization header for service-level operations.
 func (c *Client) serviceAuthHeaders() map[string]string {
 	if c.serviceKey == "" {
 		return nil
@@ -151,13 +156,10 @@ func (c *Client) doNoContent(ctx context.Context, method, path string, headers m
 
 	if resp.StatusCode >= 400 {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		apiErr := &APIError{StatusCode: resp.StatusCode}
-		if json.Unmarshal(respBody, apiErr) != nil {
-			apiErr.Code = "unknown"
-			apiErr.Message = string(respBody)
-		}
-		return classifyError(apiErr)
+		return classifyError(parseAPIError(respBody, resp.StatusCode))
 	}
+	// Drain the body so the underlying TCP connection can be reused.
+	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
 }
 
@@ -172,7 +174,9 @@ func (c *Client) doMultipart(ctx context.Context, path, fieldName string, data i
 	if _, err := io.Copy(part, data); err != nil {
 		return nil, fmt.Errorf("copy file data: %w", err)
 	}
-	writer.Close()
+	if err := writer.Close(); err != nil {
+		return nil, fmt.Errorf("close multipart writer: %w", err)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, &buf)
 	if err != nil {
@@ -196,14 +200,48 @@ func (c *Client) doMultipart(ctx context.Context, path, fieldName string, data i
 	}
 
 	if resp.StatusCode >= 400 {
-		apiErr := &APIError{StatusCode: resp.StatusCode}
-		if json.Unmarshal(respBody, apiErr) != nil {
-			apiErr.Code = "unknown"
-			apiErr.Message = string(respBody)
-		}
-		return nil, classifyError(apiErr)
+		return nil, classifyError(parseAPIError(respBody, resp.StatusCode))
 	}
 	return respBody, nil
+}
+
+// doForm performs a POST with application/x-www-form-urlencoded body.
+func (c *Client) doForm(ctx context.Context, path string, form url.Values) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		return nil, classifyError(parseAPIError(respBody, resp.StatusCode))
+	}
+
+	return respBody, nil
+}
+
+// generatePKCE creates a PKCE code_verifier and its S256 code_challenge.
+func generatePKCE() (verifier, challenge string, err error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", "", fmt.Errorf("generate PKCE verifier: %w", err)
+	}
+	verifier = base64.RawURLEncoding.EncodeToString(b)
+	h := sha256.Sum256([]byte(verifier))
+	challenge = base64.RawURLEncoding.EncodeToString(h[:])
+	return verifier, challenge, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +391,7 @@ func (c *Client) IssueToken(ctx context.Context, req TokenRequest) (*TokenRespon
 // ---------------------------------------------------------------------------
 
 // UpdateProfile updates an agent's public profile fields. Requires
-// [WithAgentKey] to be set with an iak_ or ias_ token.
+// [WithAgentKey] to be set with an iak_ or ias_ key.
 func (c *Client) UpdateProfile(ctx context.Context, agentUUID string, fields ProfileUpdate) (*Agent, error) {
 	data, err := c.doJSON(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(agentUUID), fields, c.agentAuthHeaders())
 	if err != nil {
@@ -640,4 +678,156 @@ func (c *Client) GetRegistry(ctx context.Context, params RegistryParams) (*Regis
 		return nil, fmt.Errorf("decode registry page: %w", err)
 	}
 	return &page, nil
+}
+
+// ---------------------------------------------------------------------------
+// OAuth 2.0
+// ---------------------------------------------------------------------------
+
+// OAuthClientCredentials exchanges client credentials for an access token
+// (client_credentials grant, RFC 6749 §4.4). This is for service apps that
+// need server-to-server access without agent involvement.
+func (c *Client) OAuthClientCredentials(ctx context.Context, clientID, clientSecret, scope string) (*OAuthTokenResponse, error) {
+	form := url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {clientID},
+		"client_secret": {clientSecret},
+	}
+	if scope != "" {
+		form.Set("scope", scope)
+	}
+	data, err := c.doForm(ctx, "/v1/oauth/token", form)
+	if err != nil {
+		return nil, err
+	}
+	var resp OAuthTokenResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode token response: %w", err)
+	}
+	return &resp, nil
+}
+
+// OAuthBuildAuthorizeURL constructs the authorization URL with PKCE parameters
+// for the authorization_code flow. No HTTP call is made. The returned
+// [OAuthAuthorizeResult.CodeVerifier] must be kept secret and passed to
+// [Client.OAuthExchangeCode] when exchanging the authorization code.
+//
+// The state parameter is required by the Wordmade ID authorization server
+// for CSRF protection. Callers should generate a unique, unpredictable
+// value (e.g., crypto/rand) and verify it when handling the callback.
+func (c *Client) OAuthBuildAuthorizeURL(clientID, redirectURI, scope, state string) (*OAuthAuthorizeResult, error) {
+	if state == "" {
+		return nil, fmt.Errorf("OAuthBuildAuthorizeURL: state parameter is required")
+	}
+	verifier, challenge, err := generatePKCE()
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {clientID},
+		"redirect_uri":          {redirectURI},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"state":                 {state},
+	}
+	if scope != "" {
+		q.Set("scope", scope)
+	}
+	return &OAuthAuthorizeResult{
+		URL:          c.baseURL + "/v1/oauth/authorize?" + q.Encode(),
+		CodeVerifier: verifier,
+	}, nil
+}
+
+// OAuthExchangeCode exchanges an authorization code for tokens
+// (authorization_code grant, RFC 6749 §4.1.3).
+func (c *Client) OAuthExchangeCode(ctx context.Context, clientID, clientSecret, code, redirectURI, codeVerifier string) (*OAuthTokenResponse, error) {
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {clientID},
+		"client_secret": {clientSecret},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"code_verifier": {codeVerifier},
+	}
+	data, err := c.doForm(ctx, "/v1/oauth/token", form)
+	if err != nil {
+		return nil, err
+	}
+	var resp OAuthTokenResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode token response: %w", err)
+	}
+	return &resp, nil
+}
+
+// OAuthRefreshToken exchanges a refresh token for a new token pair
+// (refresh_token grant, RFC 6749 §6).
+func (c *Client) OAuthRefreshToken(ctx context.Context, clientID, clientSecret, refreshToken, scope string) (*OAuthTokenResponse, error) {
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {clientID},
+		"client_secret": {clientSecret},
+		"refresh_token": {refreshToken},
+	}
+	if scope != "" {
+		form.Set("scope", scope)
+	}
+	data, err := c.doForm(ctx, "/v1/oauth/token", form)
+	if err != nil {
+		return nil, err
+	}
+	var resp OAuthTokenResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode token response: %w", err)
+	}
+	return &resp, nil
+}
+
+// OAuthUserInfo fetches the authenticated agent's profile claims from the
+// userinfo endpoint. The access token must be an OAuth-issued token.
+func (c *Client) OAuthUserInfo(ctx context.Context, accessToken string) (*OAuthUserInfoResponse, error) {
+	if accessToken == "" {
+		return nil, fmt.Errorf("OAuthUserInfo: access token is required")
+	}
+	headers := map[string]string{"Authorization": "Bearer " + accessToken}
+	data, err := c.doJSON(ctx, http.MethodGet, "/v1/oauth/userinfo", nil, headers)
+	if err != nil {
+		return nil, err
+	}
+	var resp OAuthUserInfoResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode userinfo response: %w", err)
+	}
+	return &resp, nil
+}
+
+// OAuthRevoke revokes an OAuth token (RFC 7009). Use this to revoke refresh
+// tokens. Access tokens are stateless JWTs and cannot be revoked.
+func (c *Client) OAuthRevoke(ctx context.Context, clientID, clientSecret, token, tokenTypeHint string) error {
+	form := url.Values{
+		"client_id":     {clientID},
+		"client_secret": {clientSecret},
+		"token":         {token},
+	}
+	if tokenTypeHint != "" {
+		form.Set("token_type_hint", tokenTypeHint)
+	}
+	_, err := c.doForm(ctx, "/v1/oauth/revoke", form)
+	return err
+}
+
+// OAuthDiscovery fetches the OpenID Connect discovery document from
+// /.well-known/openid-configuration. No authentication required.
+func (c *Client) OAuthDiscovery(ctx context.Context) (*OAuthDiscoveryResponse, error) {
+	data, err := c.doJSON(ctx, http.MethodGet, "/.well-known/openid-configuration", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp OAuthDiscoveryResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode discovery response: %w", err)
+	}
+	return &resp, nil
 }

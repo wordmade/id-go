@@ -1,6 +1,7 @@
 package idgo
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -30,6 +31,31 @@ var (
 	// ErrRateLimited is returned when the rate limit is exceeded (429).
 	ErrRateLimited = errors.New("rate limited")
 )
+
+// parseAPIError extracts error fields from an API response body.
+// It handles both the standard API format ("error" + "message") and the
+// OAuth RFC 6749 §5.2 format ("error" + "error_description").
+func parseAPIError(body []byte, statusCode int) *APIError {
+	apiErr := &APIError{StatusCode: statusCode}
+	if json.Unmarshal(body, apiErr) == nil && apiErr.Message != "" {
+		return apiErr
+	}
+	// Fallback: check for OAuth error_description (RFC 6749 §5.2).
+	var extra struct {
+		Description string `json:"error_description"`
+	}
+	if json.Unmarshal(body, &extra) == nil && extra.Description != "" {
+		apiErr.Message = extra.Description
+		return apiErr
+	}
+	if apiErr.Code == "" {
+		apiErr.Code = "unknown"
+	}
+	if apiErr.Message == "" {
+		apiErr.Message = string(body)
+	}
+	return apiErr
+}
 
 // classifyError wraps an APIError with the appropriate sentinel error.
 // Uses Go 1.20+ multiple %w so both errors.Is and errors.As work:

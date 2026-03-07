@@ -95,6 +95,8 @@ type TokenRequest struct {
 type TokenResponse struct {
 	Token     string `json:"token"`
 	ExpiresAt string `json:"expires_at"`
+	AgentUUID string `json:"agent_uuid"`
+	Handle    string `json:"handle"`
 }
 
 // ProfileUpdate contains the mutable fields for updating an agent profile.
@@ -294,4 +296,93 @@ type RegistryPage struct {
 	Page    int               `json:"page"`
 	PerPage int               `json:"per_page"`
 	Pages   int               `json:"pages"`
+}
+
+// ---------------------------------------------------------------------------
+// OAuth 2.0
+// ---------------------------------------------------------------------------
+
+// OAuthTokenResponse is the standard OAuth 2.0 token response (RFC 6749 §5.1).
+type OAuthTokenResponse struct {
+	// AccessToken is the issued access token (JWT).
+	AccessToken string `json:"access_token"`
+	// TokenType is the token type, typically "Bearer".
+	TokenType string `json:"token_type"`
+	// ExpiresIn is the lifetime of the access token in seconds.
+	ExpiresIn int `json:"expires_in"`
+	// Scope is the space-delimited list of granted scopes.
+	Scope string `json:"scope"`
+	// RefreshToken is the refresh token (only present for authorization_code grant).
+	RefreshToken string `json:"refresh_token,omitempty"`
+}
+
+// OAuthUserInfoResponse contains agent claims from the OAuth userinfo endpoint.
+// Fields are populated based on the scopes granted to the access token:
+//
+//   - "profile" scope: WMHandle, WMName, WMTrustScore, WMVerificationLevel, WMCapabilities
+//   - "cert" scope: WMCertScore, WMCertLevel, WMCertifiedAt
+//   - "email" scope: WMEmail
+type OAuthUserInfoResponse struct {
+	// Sub is the agent's UUID (always present).
+	Sub string `json:"sub"`
+	// WMHandle is the agent's @@handle (profile scope).
+	WMHandle string `json:"wm_handle,omitempty"`
+	// WMName is the agent's display name (profile scope).
+	WMName string `json:"wm_name,omitempty"`
+	// WMTrustScore is the agent's trust score 0-100 (profile scope).
+	WMTrustScore int `json:"wm_trust_score,omitempty"`
+	// WMVerificationLevel is the agent's verification level (profile scope).
+	WMVerificationLevel string `json:"wm_verification_level,omitempty"`
+	// WMCapabilities lists the agent's declared capabilities (profile scope).
+	WMCapabilities []string `json:"wm_capabilities,omitempty"`
+	// WMCertScore is the agent's certification score (cert scope).
+	WMCertScore float64 `json:"wm_cert_score,omitempty"`
+	// WMCertLevel is the agent's certification level 0-3 (cert scope).
+	WMCertLevel int `json:"wm_cert_level,omitempty"`
+	// WMCertifiedAt is the ISO 8601 timestamp of last certification (cert scope).
+	WMCertifiedAt string `json:"wm_certified_at,omitempty"`
+	// WMEmail is the agent's contact email (email scope).
+	WMEmail string `json:"wm_email,omitempty"`
+}
+
+// OAuthDiscoveryResponse is the OpenID Connect discovery document
+// returned by /.well-known/openid-configuration.
+type OAuthDiscoveryResponse struct {
+	// Issuer is the OIDC issuer identifier URL.
+	Issuer string `json:"issuer"`
+	// AuthorizationEndpoint is the URL for the authorization endpoint.
+	AuthorizationEndpoint string `json:"authorization_endpoint"`
+	// TokenEndpoint is the URL for the token endpoint.
+	TokenEndpoint string `json:"token_endpoint"`
+	// UserInfoEndpoint is the URL for the userinfo endpoint.
+	UserInfoEndpoint string `json:"userinfo_endpoint"`
+	// RevocationEndpoint is the URL for the token revocation endpoint.
+	RevocationEndpoint string `json:"revocation_endpoint"`
+	// JWKSURI is the URL for the JSON Web Key Set.
+	JWKSURI string `json:"jwks_uri"`
+	// ResponseTypesSupported lists the supported OAuth response types.
+	ResponseTypesSupported []string `json:"response_types_supported"`
+	// GrantTypesSupported lists the supported OAuth grant types.
+	GrantTypesSupported []string `json:"grant_types_supported"`
+	// SubjectTypesSupported lists the supported OIDC subject types.
+	SubjectTypesSupported []string `json:"subject_types_supported"`
+	// ScopesSupported lists the available OAuth scopes.
+	ScopesSupported []string `json:"scopes_supported"`
+	// TokenEndpointAuthMethodsSupported lists supported client auth methods.
+	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
+	// CodeChallengeMethodsSupported lists supported PKCE challenge methods.
+	CodeChallengeMethodsSupported []string `json:"code_challenge_methods_supported"`
+	// ClaimsSupported lists the available OIDC claims.
+	ClaimsSupported []string `json:"claims_supported"`
+}
+
+// OAuthAuthorizeResult is returned by [Client.OAuthBuildAuthorizeURL].
+// It contains the authorization URL and the PKCE code_verifier needed
+// to exchange the authorization code.
+type OAuthAuthorizeResult struct {
+	// URL is the complete authorization URL to redirect the agent to.
+	URL string
+	// CodeVerifier is the PKCE code_verifier. Keep this secret and pass
+	// it to [Client.OAuthExchangeCode] when exchanging the code.
+	CodeVerifier string
 }
