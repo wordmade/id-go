@@ -56,6 +56,8 @@ type VerifyResult struct {
 	CertLevel         int      `json:"cert_level,omitempty"`
 	CertifiedAt       string   `json:"certified_at,omitempty"`
 	Audience          string   `json:"audience,omitempty"`
+	Scopes            []string `json:"scopes,omitempty"`
+	TokenType         string   `json:"token_type,omitempty"`
 	IssuedAt          string   `json:"issued_at,omitempty"`
 	ExpiresAt         string   `json:"expires_at,omitempty"`
 	Error             string   `json:"error,omitempty"`
@@ -374,6 +376,20 @@ type OAuthDiscoveryResponse struct {
 	CodeChallengeMethodsSupported []string `json:"code_challenge_methods_supported"`
 	// ClaimsSupported lists the available OIDC claims.
 	ClaimsSupported []string `json:"claims_supported"`
+}
+
+// AuthorizedApp represents a service app that an agent has authorized via OAuth.
+type AuthorizedApp struct {
+	ClientID  string   `json:"client_id"`
+	Name      string   `json:"name,omitempty"`
+	Scopes    []string `json:"scopes"`
+	GrantedAt string   `json:"granted_at"`
+}
+
+// AuthorizedAppsResponse is the response from listing authorized apps.
+type AuthorizedAppsResponse struct {
+	AuthorizedApps []AuthorizedApp `json:"authorized_apps"`
+	Total          int             `json:"total"`
 }
 
 // OAuthAuthorizeResult is returned by [Client.OAuthBuildAuthorizeURL].

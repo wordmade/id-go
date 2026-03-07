@@ -818,6 +818,30 @@ func (c *Client) OAuthRevoke(ctx context.Context, clientID, clientSecret, token,
 	return err
 }
 
+// ListAuthorizedApps returns the service apps the agent has authorized via OAuth.
+// Requires agent auth (iak_ or ias_).
+func (c *Client) ListAuthorizedApps(ctx context.Context, agentUUID string) (*AuthorizedAppsResponse, error) {
+	path := "/v1/agents/" + agentUUID + "/authorized-apps"
+	data, err := c.doJSON(ctx, http.MethodGet, path, nil, c.agentAuthHeaders())
+	if err != nil {
+		return nil, err
+	}
+	var resp AuthorizedAppsResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("decode authorized apps: %w", err)
+	}
+	return &resp, nil
+}
+
+// RevokeAuthorizedApp revokes the agent's consent for a specific service app,
+// also revoking all refresh tokens for that client+agent pair.
+// Requires agent auth (iak_ or ias_).
+func (c *Client) RevokeAuthorizedApp(ctx context.Context, agentUUID, clientID string) error {
+	path := "/v1/agents/" + agentUUID + "/authorized-apps/" + clientID
+	_, err := c.doJSON(ctx, http.MethodDelete, path, nil, c.agentAuthHeaders())
+	return err
+}
+
 // OAuthDiscovery fetches the OpenID Connect discovery document from
 // /.well-known/openid-configuration. No authentication required.
 func (c *Client) OAuthDiscovery(ctx context.Context) (*OAuthDiscoveryResponse, error) {
