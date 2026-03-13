@@ -26,9 +26,9 @@ import (
 )
 
 func main() {
-    client := idgo.NewClient(
-        idgo.WithServiceKey("isk_your_service_key"),
-    )
+    // Verify is fully public — no API key required.
+    // Optionally pass idgo.WithServiceKey("isk_...") for richer claims.
+    client := idgo.NewClient()
 
     result, err := client.Verify(context.Background(), "eyJ...", "my-service")
     if err != nil {
@@ -74,7 +74,7 @@ resp, err := client.Register(ctx, idgo.RegisterRequest{
 | Operation | Key type | Setup |
 |-----------|----------|-------|
 | Lookup, Search, GetStats | None | `idgo.NewClient()` |
-| Verify | `isk_` service key | `idgo.WithServiceKey("isk_...")` |
+| Verify | None (optional `isk_` for richer claims) | `idgo.NewClient()` |
 | UpdateProfile | `iak_` or `ias_` agent key | `idgo.WithAgentKey("iak_...")` |
 | Register, IssueToken | None (key in body) | N/A |
 

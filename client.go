@@ -821,7 +821,7 @@ func (c *Client) OAuthRevoke(ctx context.Context, clientID, clientSecret, token,
 // ListAuthorizedApps returns the service apps the agent has authorized via OAuth.
 // Requires agent auth (iak_ or ias_).
 func (c *Client) ListAuthorizedApps(ctx context.Context, agentUUID string) (*AuthorizedAppsResponse, error) {
-	path := "/v1/agents/" + agentUUID + "/authorized-apps"
+	path := "/v1/agents/" + url.PathEscape(agentUUID) + "/authorized-apps"
 	data, err := c.doJSON(ctx, http.MethodGet, path, nil, c.agentAuthHeaders())
 	if err != nil {
 		return nil, err
@@ -837,7 +837,7 @@ func (c *Client) ListAuthorizedApps(ctx context.Context, agentUUID string) (*Aut
 // also revoking all refresh tokens for that client+agent pair.
 // Requires agent auth (iak_ or ias_).
 func (c *Client) RevokeAuthorizedApp(ctx context.Context, agentUUID, clientID string) error {
-	path := "/v1/agents/" + agentUUID + "/authorized-apps/" + clientID
+	path := "/v1/agents/" + url.PathEscape(agentUUID) + "/authorized-apps/" + url.PathEscape(clientID)
 	_, err := c.doJSON(ctx, http.MethodDelete, path, nil, c.agentAuthHeaders())
 	return err
 }

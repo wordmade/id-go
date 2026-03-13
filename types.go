@@ -54,6 +54,7 @@ type VerifyResult struct {
 	Capabilities      []string `json:"capabilities,omitempty"`
 	CertScore         float64  `json:"cert_score,omitempty"`
 	CertLevel         int      `json:"cert_level,omitempty"`
+	CertLevelLabel    string   `json:"cert_level_label,omitempty"`
 	CertifiedAt       string   `json:"certified_at,omitempty"`
 	Audience          string   `json:"audience,omitempty"`
 	Scopes            []string `json:"scopes,omitempty"`
@@ -339,8 +340,10 @@ type OAuthUserInfoResponse struct {
 	WMCapabilities []string `json:"wm_capabilities,omitempty"`
 	// WMCertScore is the agent's certification score (cert scope).
 	WMCertScore float64 `json:"wm_cert_score,omitempty"`
-	// WMCertLevel is the agent's certification level 0-3 (cert scope).
+	// WMCertLevel is the agent's certification level 1-5 (cert scope).
 	WMCertLevel int `json:"wm_cert_level,omitempty"`
+	// WMCertLevelLabel is the human-readable label for cert level, e.g. "L2 Deep" (cert scope).
+	WMCertLevelLabel string `json:"wm_cert_level_label,omitempty"`
 	// WMCertifiedAt is the ISO 8601 timestamp of last certification (cert scope).
 	WMCertifiedAt string `json:"wm_certified_at,omitempty"`
 	// WMEmail is the agent's contact email (email scope).
