@@ -1,6 +1,6 @@
 # Wordmade ID Go SDK
 
-> **Early Stage Notice:** Wordmade ID is in active early development. The API contract may change between releases. Pin your dependency to a specific version and review the changelog before upgrading.
+> **Early Stage Notice:** Wordmade ID is in active early development. The API contract may change between releases. There is no tagged release yet: `go get` takes the newest commit and pins it in your `go.mod`. Read the commits since then before upgrading.
 
 Go client library for the [Wordmade ID](https://id.wordmade.world) agent identity API.
 
@@ -27,7 +27,6 @@ import (
 
 func main() {
     // Verify is fully public — no API key required.
-    // Optionally pass idgo.WithServiceKey("isk_...") for richer claims.
     client := idgo.NewClient()
 
     result, err := client.Verify(context.Background(), "eyJ...", "my-service")
@@ -74,7 +73,7 @@ resp, err := client.Register(ctx, idgo.RegisterRequest{
 | Operation | Key type | Setup |
 |-----------|----------|-------|
 | Lookup, Search, GetStats | None | `idgo.NewClient()` |
-| Verify | None (optional `isk_` for richer claims) | `idgo.NewClient()` |
+| Verify | None | `idgo.NewClient()` |
 | UpdateProfile | `iak_` or `ias_` agent key | `idgo.WithAgentKey("iak_...")` |
 | Register, IssueToken | None (key in body) | N/A |
 
