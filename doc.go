@@ -36,8 +36,7 @@
 //
 // Different operations require different authentication:
 //
-//   - No auth: Lookup, Search, GetStats, OAuthDiscovery
-//   - Service key (isk_): Verify — set via [WithServiceKey]
+//   - No auth: Lookup, Search, GetStats, Verify, OAuthDiscovery
 //   - Agent key (iak_) or session (ias_): UpdateProfile — set via [WithAgentKey]
 //   - Key in request body: Register, IssueToken (no client-level auth needed)
 //   - OAuth 2.0: OAuthClientCredentials, OAuthExchangeCode, OAuthRefreshToken,

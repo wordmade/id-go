@@ -9,9 +9,7 @@ import (
 )
 
 func ExampleClient_Verify() {
-	client := idgo.NewClient(
-		idgo.WithServiceKey("isk_your_service_key"),
-	)
+	client := idgo.NewClient()
 
 	result, err := client.Verify(context.Background(), "eyJ...", "my-service")
 	if err != nil {

@@ -59,6 +59,7 @@ type VerifyResult struct {
 	Audience          string   `json:"audience,omitempty"`
 	Scopes            []string `json:"scopes,omitempty"`
 	TokenType         string   `json:"token_type,omitempty"`
+	JTI               string   `json:"jti,omitempty"`
 	IssuedAt          string   `json:"issued_at,omitempty"`
 	ExpiresAt         string   `json:"expires_at,omitempty"`
 	Error             string   `json:"error,omitempty"`
