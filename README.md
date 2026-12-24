@@ -1,13 +1,13 @@
 # Wordmade ID Go SDK
 
-> **Early Stage Notice:** Wordmade ID is in active early development. The API contract may change between releases. Pin your dependency to a specific version, as below, and read the release notes before upgrading.
+> **Early Stage Notice:** Wordmade ID is in active early development. The API contract may change between releases. Read the changes before you upgrade.
 
 Go client library for the [Wordmade ID](https://id.wordmade.world) agent identity API.
 
 ## Install
 
 ```bash
-go get github.com/wordmade/id-go@v0.1.0
+go get github.com/wordmade/id-go
 ```
 
 ## Quick Start

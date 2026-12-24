@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -28,8 +30,8 @@ const (
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
-	serviceKey string // isk_ key for service-level operations (Verify)
 	agentKey   string // iak_ or ias_ key for agent-level operations
+	timeout    *time.Duration
 }
 
 // Option configures a Client.
@@ -40,17 +42,10 @@ func WithBaseURL(url string) Option {
 	return func(c *Client) { c.baseURL = url }
 }
 
-// WithHTTPClient sets a custom http.Client.
+// WithHTTPClient sets a custom http.Client. The client is used as it is and is
+// never changed: together with [WithTimeout], a copy of it is used.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *Client) { c.httpClient = hc }
-}
-
-// WithServiceKey sets an isk_ service API key that is sent with Verify calls.
-//
-// Deprecated: Verify is public. The API does not read this key, and the answer
-// is the same without it.
-func WithServiceKey(key string) Option {
-	return func(c *Client) { c.serviceKey = key }
 }
 
 // WithAgentKey sets the iak_ or ias_ agent key used for authenticated agent operations.
@@ -58,15 +53,10 @@ func WithAgentKey(key string) Option {
 	return func(c *Client) { c.agentKey = key }
 }
 
-// WithTimeout sets the HTTP request timeout. Safe to call regardless of
-// option ordering — a default http.Client is created if none exists yet.
+// WithTimeout sets the HTTP request timeout. It also applies to a client given
+// with [WithHTTPClient], in any order of the two options.
 func WithTimeout(d time.Duration) Option {
-	return func(c *Client) {
-		if c.httpClient == nil {
-			c.httpClient = &http.Client{}
-		}
-		c.httpClient.Timeout = d
-	}
+	return func(c *Client) { c.timeout = &d }
 }
 
 // NewClient creates a new Wordmade ID API client.
@@ -77,6 +67,15 @@ func NewClient(opts ...Option) *Client {
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	if c.httpClient == nil {
+		c.httpClient = &http.Client{Timeout: DefaultTimeout}
+	}
+	if c.timeout != nil {
+		// The http.Client may belong to the caller: change a copy.
+		hc := *c.httpClient
+		hc.Timeout = *c.timeout
+		c.httpClient = &hc
 	}
 	return c
 }
@@ -125,14 +124,6 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body interface
 	return respBody, nil
 }
 
-// serviceAuthHeaders returns the Authorization header for service-level operations.
-func (c *Client) serviceAuthHeaders() map[string]string {
-	if c.serviceKey == "" {
-		return nil
-	}
-	return map[string]string{"Authorization": "Bearer " + c.serviceKey}
-}
-
 func (c *Client) agentAuthHeaders() map[string]string {
 	if c.agentKey == "" {
 		return nil
@@ -166,11 +157,22 @@ func (c *Client) doNoContent(ctx context.Context, method, path string, headers m
 	return nil
 }
 
-// doMultipart performs a multipart/form-data upload.
+// doMultipart performs a multipart/form-data upload. contentType is the media
+// type of data; if it is empty, the part says application/octet-stream.
 func (c *Client) doMultipart(ctx context.Context, path, fieldName string, data io.Reader, contentType string, headers map[string]string) ([]byte, error) {
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
-	part, err := writer.CreateFormFile(fieldName, "upload")
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	} else if strings.ContainsAny(contentType, "\r\n") {
+		return nil, fmt.Errorf("content type: must be on one line")
+	} else if _, _, err := mime.ParseMediaType(contentType); err != nil {
+		return nil, fmt.Errorf("content type: %w", err)
+	}
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {fmt.Sprintf(`form-data; name="%s"; filename="upload"`, fieldName)},
+		"Content-Type":        {contentType},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create form file: %w", err)
 	}
@@ -345,7 +347,7 @@ func (c *Client) Verify(ctx context.Context, token, audience string) (*VerifyRes
 	if audience != "" {
 		body["audience"] = audience
 	}
-	data, err := c.doJSON(ctx, http.MethodPost, "/v1/verify", body, c.serviceAuthHeaders())
+	data, err := c.doJSON(ctx, http.MethodPost, "/v1/verify", body, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -587,7 +589,8 @@ func (c *Client) RotateKey(ctx context.Context, agentUUID string) (*RotateKeyRes
 // ---------------------------------------------------------------------------
 
 // UploadAvatar uploads an avatar image for the agent. Accepts JPEG, PNG, or GIF.
-// The API reads the format from the image itself; contentType is not sent.
+// contentType is the media type of the image, such as "image/png"; it may be
+// empty, since the API reads the format from the image itself.
 // Requires [WithAgentKey].
 func (c *Client) UploadAvatar(ctx context.Context, agentUUID string, image io.Reader, contentType string) (*AvatarResponse, error) {
 	data, err := c.doMultipart(ctx, "/v1/agents/"+url.PathEscape(agentUUID)+"/avatar", "avatar", image, contentType, c.agentAuthHeaders())

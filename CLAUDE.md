@@ -27,15 +27,12 @@ make test          # go test ./...
 make lint          # staticcheck + go vet
 ```
 
-## Source Sync
+## API Reference
 
-Types and API surface are derived from the private `wordmade/id` repo's
-`internal/mcpserver/client.go`. Changes to the API surface are made in the
-private repo first, then adapted here.
-
-**Sync direction:** private `wordmade/id` -> public `wordmade/id-go` (one-way)
+The public API reference is the source for types and methods:
+<https://id.wordmade.world/docs>.
 
 ## CI/CD
 
-- **CI** (`ci.yml`): Build, test, vet, staticcheck, scrub scan (infra + identity leaks)
+- **CI** (`ci.yml`): Build, vet, test, required files, secrets, text and import checks
 - **Release** (`release.yml`): Triggered by `v*` tags, creates GitHub Release

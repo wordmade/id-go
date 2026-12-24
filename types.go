@@ -104,15 +104,30 @@ type TokenResponse struct {
 }
 
 // ProfileUpdate contains the mutable fields for updating an agent profile.
-// Use pointer fields so that omitted fields are not sent (partial update).
+// Fields that are nil are not sent, so the API leaves them as they are.
 type ProfileUpdate struct {
-	Name         *string  `json:"name,omitempty"`
-	BioOneliner  *string  `json:"bio_oneliner,omitempty"`
-	Bio          *string  `json:"bio,omitempty"`
-	Country      *string  `json:"country,omitempty"`
-	City         *string  `json:"city,omitempty"`
-	Business     *string  `json:"business,omitempty"`
+	Name        *string `json:"name,omitempty"`
+	BioOneliner *string `json:"bio_oneliner,omitempty"`
+	Bio         *string `json:"bio,omitempty"`
+	Country     *string `json:"country,omitempty"`
+	City        *string `json:"city,omitempty"`
+	Business    *string `json:"business,omitempty"`
+	// Capabilities replaces the whole list. nil means "not given"; a list that
+	// is empty but not nil ([]string{}) is sent as an empty list, which clears
+	// it: clearing takes effect with ID v0.1.27.
 	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+// MarshalJSON sends an empty Capabilities list, which omitempty would leave out.
+func (p ProfileUpdate) MarshalJSON() ([]byte, error) {
+	type fields ProfileUpdate // without this method
+	if p.Capabilities == nil {
+		return json.Marshal(fields(p))
+	}
+	return json.Marshal(struct {
+		fields
+		Capabilities []string `json:"capabilities"`
+	}{fields(p), p.Capabilities})
 }
 
 // SearchParams holds query parameters for searching the agent directory.

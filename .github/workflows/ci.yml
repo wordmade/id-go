@@ -48,46 +48,39 @@ jobs:
           test -f Makefile || { echo "Missing Makefile"; exit 1; }
           echo "All required files present."
 
-      - name: Scan for infrastructure leaks
+      - name: Look for secrets
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         run: |
-          echo "Scanning for infrastructure references that should not be public..."
+          git archive --output="$RUNNER_TEMP/tree.tar" HEAD
+          cd "$RUNNER_TEMP"
+          mkdir tree
+          tar xf tree.tar -C tree
+          curl -fsSLo gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  gitleaks.tar.gz" | sha256sum -c -
+          tar xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir tree --redact --no-banner
+
+      - name: Look for home paths, e-mail addresses and internal host names
+        run: |
           FAILED=0
+          find_in_text() { # WHAT PATTERN [ALLOWED]
+            if git grep -nIoE "$2" -- . ':!.github' | grep -vE "${3:-^$}"; then
+              echo "ERROR: $1 does not belong here."
+              FAILED=1
+            fi
+          }
+          find_in_text "a home path" '(/home|/Users)/[A-Za-z0-9._-]+'
+          find_in_text "an e-mail address" '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' '@(wordmade\.world|example\.(com|org|net))$'
+          find_in_text "an internal host name" 'localhost:[0-9]+|[A-Za-z0-9-]+\.(svc|local|internal|lan)\b|\b(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))(\.[0-9]{1,3}){2,3}\b'
+          exit "$FAILED"
 
-          if grep -rn 'docs/architecture/\|sources/internal/\|huru-io\|localhost:[0-9]\|stack[0-9]\|/home/\|\.claude/team' \
-            *.go README.md CLAUDE.md Makefile 2>/dev/null; then
-            echo "ERROR: Found infrastructure references."
-            FAILED=1
-          fi
-
-          if [ "$FAILED" = "1" ]; then
-            echo "These must be removed before publishing."
-            exit 1
-          fi
-          echo "No infrastructure leaks found. Clean."
-
-      - name: Scan for personal identity leaks
+      - name: Check module imports
         run: |
-          echo "Scanning for personal identity references..."
-          FAILED=0
-
-          if grep -rni 'jota\|edovale\|garcia\|@huru\.io' \
-            *.go README.md CLAUDE.md Makefile 2>/dev/null; then
-            echo "ERROR: Found personal identity references."
-            FAILED=1
-          fi
-
-          if [ "$FAILED" = "1" ]; then
-            echo "These must be removed before publishing."
+          OTHER=$(git grep -hoE 'github\.com/wordmade/[A-Za-z0-9._-]+' -- '*.go' go.mod |
+            sort -u | grep -vx 'github\.com/wordmade/id-go' || true)
+          if [ -n "$OTHER" ]; then
+            echo "ERROR: only this module may be named in the code."
             exit 1
           fi
-          echo "No personal identity leaks found. Clean."
-
-      - name: Verify no private module imports
-        run: |
-          echo "Checking for private module imports..."
-          if grep -rn 'github.com/wordmade/id/' *.go go.mod 2>/dev/null; then
-            echo "ERROR: Found imports from private wordmade/id module."
-            echo "Public repo must use github.com/wordmade/id-go as module path."
-            exit 1
-          fi
-          echo "No private module imports. Clean."

@@ -7,11 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 // newTestServer creates a mock ID API server for testing.
@@ -136,6 +139,9 @@ func TestVerify(t *testing.T) {
 		if r.URL.Path != "/v1/verify" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			t.Errorf("Authorization = %q, want none", auth)
+		}
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		if body["token"] != "eyJ.test.token" {
@@ -148,7 +154,6 @@ func TestVerify(t *testing.T) {
 		json.NewEncoder(w).Encode(verifyResult)
 	})
 
-	client.serviceKey = "isk_test_key"
 	result, err := client.Verify(context.Background(), "eyJ.test.token", "my-service")
 	if err != nil {
 		t.Fatalf("Verify failed: %v", err)
@@ -158,23 +163,6 @@ func TestVerify(t *testing.T) {
 	}
 	if result.TrustScore != 85 {
 		t.Errorf("TrustScore = %d, want 85", result.TrustScore)
-	}
-}
-
-func TestVerifyWithServiceKeyHeader(t *testing.T) {
-	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		if auth != "Bearer isk_mykey" {
-			t.Errorf("Authorization = %q, want %q", auth, "Bearer isk_mykey")
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(VerifyResult{Valid: true})
-	})
-
-	client = NewClient(WithBaseURL(client.baseURL), WithServiceKey("isk_mykey"))
-	_, err := client.Verify(context.Background(), "token", "")
-	if err != nil {
-		t.Fatalf("Verify failed: %v", err)
 	}
 }
 
@@ -797,6 +785,47 @@ func TestUploadAvatar(t *testing.T) {
 	}
 }
 
+func TestUploadAvatarContentType(t *testing.T) {
+	for _, tt := range []struct{ given, want string }{
+		{"image/png", "image/png"},
+		{"", "application/octet-stream"},
+	} {
+		var got, body string
+		_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			file, header, err := r.FormFile("avatar")
+			if err != nil {
+				t.Errorf("FormFile: %v", err)
+				return
+			}
+			defer file.Close()
+			data, _ := io.ReadAll(file)
+			got, body = header.Header.Get("Content-Type"), string(data)
+			w.Write([]byte("{}"))
+		})
+		if _, err := client.UploadAvatar(context.Background(), "uuid1", strings.NewReader("image"), tt.given); err != nil {
+			t.Fatalf("UploadAvatar(%q) failed: %v", tt.given, err)
+		}
+		if got != tt.want || body != "image" {
+			t.Errorf("content type %q sent as %q with body %q, want %q", tt.given, got, body, tt.want)
+		}
+	}
+}
+
+func TestUploadAvatarBadContentType(t *testing.T) {
+	_, client := newTestServer(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("the request was sent")
+	})
+	for _, contentType := range []string{
+		"image/png\r\nX-Other: 1",
+		"image/png\r\n",
+		"image/png;\r\n\r\nx=1",
+	} {
+		if _, err := client.UploadAvatar(context.Background(), "uuid1", strings.NewReader("image"), contentType); err == nil {
+			t.Errorf("content type %q: expected an error", contentType)
+		}
+	}
+}
+
 func TestDeleteAvatar(t *testing.T) {
 	_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {
@@ -1267,5 +1296,101 @@ func TestGeneratePKCE(t *testing.T) {
 	}
 	if verifier == v2 {
 		t.Error("two generatePKCE calls returned identical verifiers")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Options, partial updates and error text
+// ---------------------------------------------------------------------------
+
+func TestWithTimeoutLeavesCallersClientAlone(t *testing.T) {
+	for _, timeoutFirst := range []bool{false, true} {
+		own := &http.Client{Timeout: time.Minute}
+		opts := []Option{WithHTTPClient(own), WithTimeout(time.Second)}
+		if timeoutFirst {
+			opts[0], opts[1] = opts[1], opts[0]
+		}
+		c := NewClient(opts...)
+		if own.Timeout != time.Minute {
+			t.Errorf("timeout first %v: the caller's client was changed to %v", timeoutFirst, own.Timeout)
+		}
+		if c.httpClient.Timeout != time.Second {
+			t.Errorf("timeout first %v: Timeout = %v, want 1s", timeoutFirst, c.httpClient.Timeout)
+		}
+	}
+	own := &http.Client{}
+	if c := NewClient(WithHTTPClient(own)); c.httpClient != own {
+		t.Error("without WithTimeout the caller's client must be used as it is")
+	}
+}
+
+func TestProfileUpdateCapabilities(t *testing.T) {
+	name := "A"
+	for _, tt := range []struct {
+		update ProfileUpdate
+		want   string
+	}{
+		{ProfileUpdate{Name: &name}, `{"name":"A"}`},
+		{ProfileUpdate{Name: &name, Capabilities: []string{}}, `{"name":"A","capabilities":[]}`},
+		{ProfileUpdate{Capabilities: []string{"x"}}, `{"capabilities":["x"]}`},
+	} {
+		var got string
+		_, client := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			got = string(data)
+			w.Write([]byte("{}"))
+		})
+		if _, err := client.UpdateProfile(context.Background(), "uuid1", tt.update); err != nil {
+			t.Fatalf("UpdateProfile failed: %v", err)
+		}
+		if got != tt.want {
+			t.Errorf("sent %s, want %s", got, tt.want)
+		}
+	}
+}
+
+func TestErrorTextIsShortAndHasNoKeys(t *testing.T) {
+	const secret = "0123456789abcdef0123" // gitleaks:allow (made up)
+	filler := strings.Repeat("é ", 300)
+	for name, body := range map[string]string{
+		"page":            "<html>\n" + filler + "</html>",
+		"agent key":       "echo iak_" + secret + " end",
+		"bearer":          "echo Authorization: Bearer " + secret + " end",
+		"token":           "echo eyJhbGciOi." + secret + ".sig end",
+		"unknown kind":    `{"client_secret":"` + secret + `"}`,
+		"key at the cut":  strings.Repeat("a ", 95) + "iak_" + secret,
+		"in the message":  `{"error":"bad","message":"key iak_` + secret + ` is wrong"}`,
+		"refresh token":   `{"error":"bad","message":"token rt_` + secret + ` is used"}`,
+		"in the code":     `{"error":"iak_` + secret + `","message":"m"}`,
+		"long message":    `{"error":"bad","message":"` + filler + `"}`,
+		"in OAuth's text": `{"error":"bad","error_description":"pass wmn_` + secret + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			apiErr := parseAPIError([]byte(body), 502)
+			text := apiErr.Error()
+			if strings.Contains(text, secret[:6]) {
+				t.Errorf("a key is in the text: %s", text)
+			}
+			if n := utf8.RuneCountInString(apiErr.Message); n > maxErrorText {
+				t.Errorf("message has %d characters, want at most %d", n, maxErrorText)
+			}
+			if !utf8.ValidString(text) || strings.Contains(text, "\n") {
+				t.Errorf("text is not one valid line: %q", text)
+			}
+		})
+	}
+}
+
+func TestErrorTextKeepsPlainMessages(t *testing.T) {
+	for _, message := range []string{
+		"No agent with that identifier",
+		"Bearer token required (iak_ or ias_)",
+		"wm_trust_score is not a scope",
+		"see https://id.wordmade.world/docs/errors for agent 550e8400-e29b-41d4-a716-446655440000",
+	} {
+		body, _ := json.Marshal(map[string]string{"error": "some_code", "message": message})
+		if got := parseAPIError(body, 400); got.Message != message || got.Code != "some_code" {
+			t.Errorf("got %q (%s), want %q", got.Message, got.Code, message)
+		}
 	}
 }
