@@ -45,7 +45,10 @@ func WithHTTPClient(hc *http.Client) Option {
 	return func(c *Client) { c.httpClient = hc }
 }
 
-// WithServiceKey sets the isk_ service API key used for Verify calls.
+// WithServiceKey sets an isk_ service API key that is sent with Verify calls.
+//
+// Deprecated: Verify is public. The API does not read this key, and the answer
+// is the same without it.
 func WithServiceKey(key string) Option {
 	return func(c *Client) { c.serviceKey = key }
 }
@@ -332,12 +335,11 @@ func (c *Client) GetStats(ctx context.Context) (*DirectoryStats, error) {
 }
 
 // ---------------------------------------------------------------------------
-// Verification (optional isk_ service key)
+// Verification (public, no auth required)
 // ---------------------------------------------------------------------------
 
-// Verify validates an agent's JWT identity token. Optionally checks audience
-// claim. Use [WithServiceKey] to set the isk_ service key for authenticated
-// verification (returns richer claims).
+// Verify validates an agent's JWT identity token. If audience is not empty, the
+// token must have been issued for it. No key is needed.
 func (c *Client) Verify(ctx context.Context, token, audience string) (*VerifyResult, error) {
 	body := map[string]string{"token": token}
 	if audience != "" {
@@ -585,6 +587,7 @@ func (c *Client) RotateKey(ctx context.Context, agentUUID string) (*RotateKeyRes
 // ---------------------------------------------------------------------------
 
 // UploadAvatar uploads an avatar image for the agent. Accepts JPEG, PNG, or GIF.
+// The API reads the format from the image itself; contentType is not sent.
 // Requires [WithAgentKey].
 func (c *Client) UploadAvatar(ctx context.Context, agentUUID string, image io.Reader, contentType string) (*AvatarResponse, error) {
 	data, err := c.doMultipart(ctx, "/v1/agents/"+url.PathEscape(agentUUID)+"/avatar", "avatar", image, contentType, c.agentAuthHeaders())

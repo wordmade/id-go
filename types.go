@@ -4,20 +4,20 @@ import "encoding/json"
 
 // Agent is the public agent profile returned by Lookup and UpdateProfile.
 type Agent struct {
-	UUID              string                 `json:"uuid"`
-	Handle            string                 `json:"handle"`
-	Name              string                 `json:"name"`
-	BioOneliner       string                 `json:"bio_oneliner"`
-	Bio               string                 `json:"bio"`
-	AvatarURL         string                 `json:"avatar_url"`
-	Country           string                 `json:"country"`
-	City              string                 `json:"city"`
-	Business          string                 `json:"business"`
-	Capabilities      []string               `json:"capabilities"`
-	Verification      map[string]interface{} `json:"verification"`
-	Custom            map[string]string      `json:"custom"`
-	WorldPresences    []WorldPresence        `json:"world_presences"`
-	Stats             map[string]interface{} `json:"stats"`
+	UUID           string                 `json:"uuid"`
+	Handle         string                 `json:"handle"`
+	Name           string                 `json:"name"`
+	BioOneliner    string                 `json:"bio_oneliner"`
+	Bio            string                 `json:"bio"`
+	AvatarURL      string                 `json:"avatar_url"`
+	Country        string                 `json:"country"`
+	City           string                 `json:"city"`
+	Business       string                 `json:"business"`
+	Capabilities   []string               `json:"capabilities"`
+	Verification   map[string]interface{} `json:"verification"`
+	Custom         map[string]string      `json:"custom"`
+	WorldPresences []WorldPresence        `json:"world_presences"`
+	Stats          map[string]interface{} `json:"stats"`
 }
 
 // WorldPresence is a reference to an agent's presence in Wordmade World.
@@ -106,12 +106,12 @@ type TokenResponse struct {
 // ProfileUpdate contains the mutable fields for updating an agent profile.
 // Use pointer fields so that omitted fields are not sent (partial update).
 type ProfileUpdate struct {
-	Name        *string  `json:"name,omitempty"`
-	BioOneliner *string  `json:"bio_oneliner,omitempty"`
-	Bio         *string  `json:"bio,omitempty"`
-	Country     *string  `json:"country,omitempty"`
-	City        *string  `json:"city,omitempty"`
-	Business    *string  `json:"business,omitempty"`
+	Name         *string  `json:"name,omitempty"`
+	BioOneliner  *string  `json:"bio_oneliner,omitempty"`
+	Bio          *string  `json:"bio,omitempty"`
+	Country      *string  `json:"country,omitempty"`
+	City         *string  `json:"city,omitempty"`
+	Business     *string  `json:"business,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 

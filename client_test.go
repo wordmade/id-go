@@ -1137,9 +1137,9 @@ func TestOAuthRefreshToken(t *testing.T) {
 
 func TestOAuthUserInfo(t *testing.T) {
 	info := OAuthUserInfoResponse{
-		Sub:        "550e8400-e29b-41d4-a716-446655440000",
-		WMHandle:   "@@testbot",
-		WMName:     "Test Bot",
+		Sub:         "550e8400-e29b-41d4-a716-446655440000",
+		WMHandle:    "@@testbot",
+		WMName:      "Test Bot",
 		WMCertLevel: 2,
 	}
 
